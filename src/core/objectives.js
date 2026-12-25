@@ -1,3 +1,6 @@
+import { orderDisplayName } from '../data/items.js';
+import { BUILDINGS } from '../data/buildings.js';
+
 export function evaluatePrimary(level, s) {
   const obj = level.objective;
   if (!obj) return false;
@@ -35,7 +38,7 @@ export function primaryProgress(level, s) {
   let extra = '';
   if (obj.byType) {
     const parts = Object.entries(obj.byType).map(([t, n]) => {
-      const label = t === 'brewedTea' ? 'tea' : t === 'tub' ? 'ice cream' : t === 'washedPeach' ? 'peach cup' : t;
+      const label = SHORT_LABELS[t] || orderDisplayName(t).toLowerCase();
       return `${label} ${Math.min(s.counters.byType[t] || 0, n)}/${n}`;
     });
     extra = parts.join(' · ');
@@ -45,10 +48,10 @@ export function primaryProgress(level, s) {
   if (obj.requireObjects) {
     const missing = Object.entries(obj.requireObjects)
       .filter(([type, count]) => s.objects.filter(object => object.type === type).length < count)
-      .map(([type, count]) => `${BUILDING_LABELS[type] || type} ${s.objects.filter(object => object.type === type).length}/${count}`);
+      .map(([type, count]) => `${BUILDINGS[type]?.name || type} ${s.objects.filter(object => object.type === type).length}/${count}`);
     if (missing.length) extra = [extra, ...missing].filter(Boolean).join(' · ');
   }
   return { done, total: obj.count || 0, extra };
 }
 
-const BUILDING_LABELS = { splitter: 'Splitter', merger: 'Merger', washer: 'Washers' };
+const SHORT_LABELS = { brewedTea: 'tea', tub: 'ice cream' };

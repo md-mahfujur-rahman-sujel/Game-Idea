@@ -364,7 +364,7 @@ export const LEVELS = [
     id: 'town',
     town: true,
     num: 'Town',
-    name: 'Little Batch Town',
+    name: 'Mosslight Market',
     chapter: 'Town mode',
     intro: 'Your workshop never resets here. Fill the order board, grow the town, and follow the story.',
     gridW: 40, gridH: 26,

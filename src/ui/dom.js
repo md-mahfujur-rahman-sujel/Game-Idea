@@ -124,7 +124,7 @@ export function openDialog({
       }
     });
     bar.appendChild(btn);
-    if (a.autofocus) setTimeout(() => btn.focus(), 0);
+    if (a.autofocus) setTimeout(() => btn.focus({ preventScroll: true }), 0);
   }
   if (!actions.length) {
     const btn = document.createElement('button');

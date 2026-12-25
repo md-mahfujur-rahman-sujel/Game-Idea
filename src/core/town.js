@@ -45,7 +45,50 @@ export function ensureTown(profile) {
   }
   if (!Number.isFinite(profile.landmark) || profile.landmark < 0) profile.landmark = 0;
   if (!Array.isArray(profile.recent)) profile.recent = [];
+  profile.recent = profile.recent.filter(r => r && Number.isFinite(r.t) && Number.isFinite(r.c));
+  for (const [type, n] of Object.entries(st.byType)) {
+    if (!Number.isFinite(n) || n < 0) st.byType[type] = 0;
+  }
+  // Goals are regenerated when a damaged or hand-edited save holds malformed ones.
+  if (profile.daily && (!validGoals(profile.daily.goals) || !Number.isFinite(profile.daily.streak))) profile.daily = null;
+  if (profile.weekly && !validGoals(profile.weekly.goals)) profile.weekly = null;
+  if (!profile.recipes || typeof profile.recipes !== 'object' || Array.isArray(profile.recipes)) profile.recipes = {};
+  for (const [id, n] of Object.entries(profile.recipes)) {
+    if (!Number.isFinite(n) || n < 1) delete profile.recipes[id];
+  }
   return profile;
+}
+
+function validGoals(goals) {
+  return Array.isArray(goals) && goals.every(g => g && typeof g.stat === 'string'
+    && typeof g.label === 'string' && Number.isFinite(g.target) && Number.isFinite(g.base));
+}
+
+export const FIRST_RECIPE_XP = 15;
+export const BADGE_XP = 25;
+
+// Counts a finished recipe for the recipe book. Returns the XP bonus, which is
+// only paid the first time a recipe is ever made.
+export function recordRecipe(profile, recipeId) {
+  ensureTown(profile);
+  const first = !profile.recipes[recipeId];
+  profile.recipes[recipeId] = (profile.recipes[recipeId] || 0) + 1;
+  return first ? FIRST_RECIPE_XP : 0;
+}
+
+// Each board slot has one free swap per local day (PRD 6.8a).
+export function canSwapSlot(profile, slot, now = Date.now()) {
+  const swaps = profile?.swaps;
+  if (!Number.isInteger(slot)) return false;
+  return !(swaps && swaps.day === dayKey(now) && Array.isArray(swaps.slots) && swaps.slots.includes(slot));
+}
+
+export function markSlotSwapped(profile, slot, now = Date.now()) {
+  if (!canSwapSlot(profile, slot, now)) return false;
+  const day = dayKey(now);
+  const slots = profile.swaps?.day === day && Array.isArray(profile.swaps.slots) ? profile.swaps.slots : [];
+  profile.swaps = { day, slots: [...slots, slot] };
+  return true;
 }
 
 export function orderXp(order) {

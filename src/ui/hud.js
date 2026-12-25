@@ -1,10 +1,10 @@
 import { BUILDINGS, BUILD_ORDER, RECIPES, SIM, UPGRADES } from '../data/buildings.js';
 import { ITEMS, FAMILIES, itemName } from '../data/items.js';
 import { DIR_NAME, DIR_ARROW } from '../core/iso.js';
-import { socketEdge, refundFor, supplierFor } from '../core/state.js';
+import { socketEdge, refundFor, supplierFor, nextBeltDir } from '../core/state.js';
 import { primaryProgress } from '../core/objectives.js';
 import { findOrderFor } from '../core/sim.js';
-import { ensureTown, xpToNext, storyStatus, isBuildingUnlocked, buildingUnlockLevel } from '../core/town.js';
+import { ensureTown, xpToNext, storyStatus, isBuildingUnlocked, buildingUnlockLevel, canSwapSlot } from '../core/town.js';
 import { itemIcon, buildingIcon, brandMark } from './icons.js';
 import { icon, escapeHtml, setSaveStatus } from './dom.js';
 import { showComplete as renderCompleteBanner, levelNumberLabel } from './menu.js';
@@ -151,6 +151,19 @@ export class HUD {
     this.el.tutorial = tutorial;
     this.el.tutStep = tutorial.querySelector('[data-el="tutstep"]');
     this.el.tutText = tutorial.querySelector('[data-el="tuttext"]');
+
+    // On phones the build panel closes once a part is picked, so rotate and cancel
+    // need a home of their own while placing.
+    const buildBar = document.createElement('div');
+    buildBar.className = 'build-bar';
+    buildBar.dataset.layer = 'hud';
+    buildBar.hidden = true;
+    buildBar.innerHTML = `
+      <span data-el="buildbarname"></span>
+      <button class="icon-btn" data-act="rotate-build" aria-label="Rotate placement">${icon('rotate')}</button>
+      <button class="icon-btn" data-act="cancel-build" aria-label="Cancel placement">${icon('x')}</button>`;
+    ui.appendChild(buildBar);
+    this.el.buildBar = buildBar;
 
     const restore = document.createElement('div');
     restore.className = 't-restore';
@@ -332,6 +345,7 @@ export class HUD {
       case 'jump-stall': ctrl.jumpTo(ctrl.stall && ctrl.stall.jump); break;
       case 'jump-supplier': ctrl.jumpTo(supplierFor(ctrl.s, target.dataset.type)); break;
       case 'send-errand': ctrl.sendErrand(); break;
+      case 'swap-order': ctrl.swapOrder(Number(target.dataset.index)); break;
       case 'close-sheet': this.closeSheet(); break;
       case 'buy-cream': ctrl.buyCream(); break;
       case 'up-speed': ctrl.upgradeSpeed(); break;
@@ -404,6 +418,8 @@ export class HUD {
       ? `${DIR_ARROW[rot]} ${DIR_NAME[rot]} · R`
       : 'coins';
     this.el.buildMeta.classList.toggle('warn', false);
+    this.el.buildBar.hidden = !type;
+    if (type) this.el.buildBar.querySelector('[data-el="buildbarname"]').textContent = `${BUILDINGS[type].name} ${DIR_ARROW[rot]}`;
   }
 
   // ---------------------------------------------------------------- orders
@@ -455,6 +471,7 @@ export class HUD {
             <div class="order-progress"><span class="done">${doneCount}/${total} delivered</span>${remaining > 1 ? ` · ${remaining} to go` : ''}</div>
             ${chips ? `<div class="order-short">${chips}</div>` : ''}
             ${bonus.length ? `<div class="ctx-sub">Fast delivery · ${bonus.join(' · ')}</div>` : o.bonusTiers?.length ? '<div class="ctx-sub">No rush bonus now · order stays open</div>' : ''}
+            ${this.ctrl.level.town && canSwapSlot(this.ctrl.doc.profile, o.slot) ? `<div class="order-short"><button class="btn btn-sm btn-quiet" data-act="swap-order" data-index="${o.slot}" title="Each board slot has one free swap a day">${icon('rotate')} Swap order</button></div>` : ''}
           </div>
           ${o.patienceMax >= 9999 ? '' : patienceArc(frac, secs, frac < 0.25)}
         </div>`;
@@ -498,6 +515,7 @@ export class HUD {
     const b = s.belts[`${sel.x},${sel.y}`];
     if (!b) return `<div class="ctx-empty">This belt was removed.</div>`;
     const item = b.item;
+    const turn = nextBeltDir(s, this.ctrl.level, sel.x, sel.y);
     let html = `
       <div class="ctx-title">Belt <span class="badge idle">${DIR_ARROW[b.dir]} ${DIR_NAME[b.dir]}</span></div>
       <div class="ctx-sub">Moves one item per second when the next tile has room.</div>`;
@@ -515,7 +533,7 @@ export class HUD {
       html += `<div class="note-line">Empty. A belt only moves when the next tile or socket has room.</div>`;
     }
     html += `<div class="ctx-actions">
-      <button class="btn btn-sm" data-act="rotate-belt">${icon('rotate')} ${DIR_ARROW[(b.dir + 1) % 4]}</button>
+      <button class="btn btn-sm" data-act="rotate-belt" aria-label="Rotate belt" ${turn == null ? 'disabled' : ''}>${icon('rotate')} ${turn == null ? 'Rotate' : DIR_ARROW[turn]}</button>
       ${item ? `<button class="btn btn-sm btn-danger" data-act="remove-item">${icon('trash')} Remove item</button>` : ''}
       ${b.preplaced
         ? '<span class="note-line" style="flex:1 1 100%;margin:0">Fixed part of this workshop. It can be rotated but not sold.</span>'
@@ -541,8 +559,9 @@ export class HUD {
         html += `<div class="item-row">${itemIcon(lane.item, ITEMS)}<span class="nm">${escapeHtml(itemName(lane.item))}</span><span class="fresh">${lane.buf.length}/${lane.buffer} · ${every}</span></div>`;
       }
       if (o.type === 'dairyCrate') {
+        const town = !!this.ctrl.level.town;
         const left = this.ctrl.level.creamCap - s.creamBought;
-        let note = `Cream is never automatic. Buy one for ${SIM.creamPrice} coins. ${left} left this level.`;
+        let note = `Cream is never automatic. Buy one for ${SIM.creamPrice} coins.${town ? '' : ` ${left} left this level.`}`;
         if (left <= 0) note = `No cream buys left this level. Each ice cream needs one, so no more tubs can be made. Restart the level from the pause menu to get the budget back.`;
         else if (left <= 2) note = `Only ${left} cream buys left. Each ice cream needs one, so a wrong buy can cost you the tub orders.`;
         const poor = s.coins < SIM.creamPrice;
@@ -580,7 +599,7 @@ export class HUD {
         html += `<div class="progress-row"><span>${o.state === 'blocked' ? 'Blocked' : 'Making'}</span>
           <div class="progress-bar"><i style="width:${pct}%"></i></div>
           <span>${rec ? Math.ceil((o.recipeTicks - o.progress) / 10) : 0}s</span></div>`;
-        if (rec) html += `<div class="kv"><dt>Recipe</dt><dd>${escapeHtml(itemName(rec.inputs.join(' + ')))} → ${escapeHtml(itemName(rec.out))}</dd></div>`;
+        if (rec) html += `<div class="kv"><dt>Recipe</dt><dd>${escapeHtml(rec.inputs.map(itemName).join(' + '))} → ${escapeHtml(itemName(rec.out))}</dd></div>`;
       } else if (o.reason) {
         html += `<div class="note-line warn">${escapeHtml(o.reason)}</div>`;
       }
@@ -628,7 +647,7 @@ export class HUD {
             <button class="btn btn-sm btn-quiet" data-act="discard-item" data-index="${i}">Discard</button></div>`;
         });
         if (unwanted.length) {
-          html += `<div class="note-line warn">The counter takes nothing new while it holds an unwanted item, so the belt behind it is backed up. Discard it above to clear the line.</div>`;
+          html += `<div class="note-line warn">The counter still serves items an order wants. Unwanted ones fill its two slots, and a third would block the belt, so discard them if no order is likely to need them.</div>`;
         }
       }
       html += `<div class="kv"><dt>Buffer</dt><dd>${buf.length} / ${o.outCap}</dd></div>`;

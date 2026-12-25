@@ -237,3 +237,12 @@ function makeWorldWithFx(overrides = {}) {
   const world = makeWorld(overrides);
   return { ...world, fx: fxSpy() };
 }
+
+test('finishing a recipe reports it once so the recipe book can fill', () => {
+  const { level, s } = makeWorld();
+  const washer = placeObject(s, level, 'washer', 5, 5, 0).object;
+  washer.inputs[0].buf.push({ type: 'peach', fresh: null, melt: null, refreezeCount: 0 });
+  const made = [];
+  run(s, level, 60, { ...fxSpy(), onProduce: recipe => made.push(recipe.id) });
+  assert.deepEqual(made, ['R1']);
+});

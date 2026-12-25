@@ -86,7 +86,8 @@ function tickOrders(s, level, fx) {
   if (s.orders.rushCooldownTicks > 0) s.orders.rushCooldownTicks--;
   for (let i = active.length - 1; i >= 0; i--) {
     const order = active[i];
-    if (order.errand) continue;
+    // Town board orders stay until they are served or swapped (PRD 6.8a).
+    if (order.errand || level.town) continue;
     order.remaining--;
     if (order.remaining <= 0) {
       active.splice(i, 1);
@@ -110,6 +111,7 @@ function tickOrders(s, level, fx) {
     const rushHour = level.town && s.orders.rushTicks > 0;
     const bonusTiers = Array.isArray(tpl.bonusTiers) ? tpl.bonusTiers : [];
     active.push({
+      ...(level.town ? { slot: freeBoardSlot(s) } : {}),
       uid: `${level.id}-${tpl.id}-${s.trackers.elapsedTicks}`,
       templateId: tpl.id,
       items: tpl.items.map(it => ({ type: it.type, qty: it.qty, need: it.qty })),
@@ -130,6 +132,56 @@ function tickOrders(s, level, fx) {
     s.orders.spawnTimer = Math.round(gapSeconds * (rushHour ? 6 : 10));
     if (fx) fx.sfx('customer');
   }
+}
+
+function freeBoardSlot(s) {
+  const used = new Set(s.orders.active.map(order => order.slot));
+  let slot = 0;
+  while (used.has(slot)) slot++;
+  return slot;
+}
+
+// Gives every board order a slot number; saves from before swapping have none.
+export function ensureBoardSlots(s) {
+  const seen = new Set();
+  for (const order of s.orders.active) {
+    if (order.errand) continue;
+    if (!Number.isInteger(order.slot) || seen.has(order.slot)) {
+      order.slot = null;
+      order.slot = freeBoardSlot(s);
+    }
+    seen.add(order.slot);
+  }
+}
+
+// Replaces one Town board order with a new one that asks for something else.
+export function swapTownOrder(s, uid) {
+  const index = s.orders.active.findIndex(order => order.uid === uid && !order.errand);
+  if (index < 0) return null;
+  const old = s.orders.active[index];
+  const main = old.items[0]?.type;
+  let tpl = null;
+  for (let tries = 0; tries < 40; tries++) {
+    tpl = townTemplate(s);
+    s.orders.queueIndex++;
+    if (!tpl.items.some(it => it.type === main)) break;
+  }
+  const order = {
+    slot: old.slot,
+    uid: `town-${tpl.id}-${s.trackers.elapsedTicks}`,
+    templateId: tpl.id,
+    items: tpl.items.map(it => ({ type: it.type, qty: it.qty, need: it.qty })),
+    reward: tpl.reward,
+    rep: tpl.rep,
+    bonusTiers: tpl.bonusTiers,
+    patienceMax: tpl.patience,
+    remaining: tpl.patience * 10,
+    createdAt: s.trackers.elapsedTicks,
+    errand: false,
+  };
+  s.orders.active[index] = order;
+  s.dirty = true;
+  return order;
 }
 
 function tickErrand(s, fx) {
@@ -488,7 +540,10 @@ function runMachines(s, level, fx) {
           const rec = RECIPES.find(r => r.id === o.recipe);
           if (rec) {
             o.output.push({ type: rec.out, refreezeCount: rec.out === 'tub' ? (o.recipeRefreezeCount || 0) : 0 });
-            if (fx) fx.sfx('complete');
+            if (fx) {
+              fx.sfx('complete');
+              if (fx.onProduce) fx.onProduce(rec);
+            }
           }
           o.recipe = null;
           o.recipeRefreezeCount = 0;

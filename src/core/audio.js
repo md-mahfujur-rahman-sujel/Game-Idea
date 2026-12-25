@@ -121,6 +121,15 @@ export class AudioBus {
     }, 560);
   }
 
+  // A hidden tab or a backgrounded app should be silent.
+  suspend() {
+    if (this.ctx?.state === 'running') this.ctx.suspend();
+  }
+
+  resume() {
+    if (this.ctx?.state === 'suspended') this.ctx.resume();
+  }
+
   setMood(town = false) {
     this.mood = town ? 'town' : 'campaign';
   }

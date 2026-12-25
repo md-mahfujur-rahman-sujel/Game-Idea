@@ -259,6 +259,34 @@ export function placeBelt(s, level, x, y, dir = 0, opts = {}) {
   return { ok: true };
 }
 
+// The next direction this belt can turn to without creating a junction the
+// placement rules forbid. Returns null when every other direction is illegal.
+export function nextBeltDir(s, level, x, y) {
+  const belt = beltAt(s, x, y);
+  if (!belt) return null;
+  const key = tileKey(x, y);
+  delete s.belts[key];
+  try {
+    for (let turn = 1; turn < 4; turn++) {
+      const dir = (belt.dir + turn) % 4;
+      if (validatePlacement(s, level, 'belt', x, y, { free: true, dir }).ok) return dir;
+    }
+    return null;
+  } finally {
+    s.belts[key] = belt;
+  }
+}
+
+export function rotateBelt(s, level, x, y) {
+  const belt = beltAt(s, x, y);
+  if (!belt) return { ok: false, reason: 'That belt is gone' };
+  const dir = nextBeltDir(s, level, x, y);
+  if (dir == null) return { ok: false, reason: 'Every other direction would merge two belt lines.' };
+  belt.dir = dir;
+  s.dirty = true;
+  return { ok: true, dir };
+}
+
 export function removeBelt(s, x, y) {
   const b = beltAt(s, x, y);
   if (!b) return false;
@@ -746,6 +774,7 @@ export function sanitizeState(raw, level) {
 
   const active = Array.isArray(raw.orders?.active) ? raw.orders.active : [];
   s.orders.active = active.filter(o => o && Array.isArray(o.items)).map(o => ({
+    ...(level.town && Number.isInteger(o.slot) && o.slot >= 0 && o.slot < 6 ? { slot: o.slot } : {}),
     uid: String(o.uid || Math.random()),
     templateId: String(o.templateId || ''),
     items: o.items.filter(it => it && ITEMS[it.type])

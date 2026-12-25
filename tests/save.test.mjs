@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  DEFAULT_SETTINGS, SAVE_VERSION, SaveStore, freshDoc, migrate, validateDoc,
+  DEFAULT_SETTINGS, SAVE_VERSION, SaveStore, freshDoc, migrate, parseSaveFile, validateDoc,
 } from '../src/core/save.js';
 import { memoryStorage } from './helpers.mjs';
 
@@ -145,4 +145,35 @@ test('an empty store reports empty and clear removes every slot', async () => {
   assert.equal(storage.getItem(BACKUP), null);
   assert.equal(storage.getItem(DAILY), null);
   assert.equal((await store.load()).status, 'empty');
+});
+
+test('the synchronous exit copy is loaded when it is the newest', async () => {
+  const { store } = await localStore();
+  await store.save(datedDoc(1000, 0.1));
+  assert.equal(store.saveSync(datedDoc(2000, 0.6)), true);
+
+  const loaded = await store.load();
+  assert.equal(loaded.doc.updatedAt, 2000);
+  assert.equal(loaded.doc.profile.settings.music, 0.6);
+});
+
+test('an exported save can be imported again', () => {
+  const doc = datedDoc(1000, 0.4);
+  doc.profile.unlocked.push('town');
+  const imported = parseSaveFile(JSON.stringify(doc));
+  assert.deepEqual(imported, doc);
+});
+
+test('import rejects other files and repairs missing profile parts', () => {
+  assert.equal(parseSaveFile('{nope'), null);
+  assert.equal(parseSaveFile('{"hello":1}'), null);
+
+  const doc = freshDoc();
+  delete doc.profile.completed;
+  doc.profile.settings = { music: 'loud', sfx: 7, muted: true };
+  const imported = parseSaveFile(JSON.stringify(doc));
+  assert.deepEqual(imported.profile.completed, {});
+  assert.equal(imported.profile.settings.music, DEFAULT_SETTINGS.music);
+  assert.equal(imported.profile.settings.sfx, 1);
+  assert.equal(imported.profile.settings.muted, true);
 });

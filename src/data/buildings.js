@@ -4,7 +4,7 @@ export const BUILDINGS = {
   orchard: {
     id: 'orchard', name: 'Orchard', cost: 40, w: 2, h: 2, cat: 'Sources',
     kind: 'source', rotatable: false,
-    desc: 'Peach + apple lanes, 1 each every 6 s',
+    desc: 'Grows peaches and apples, one of each every 6 s',
     outputs: [
       { edge: 's', tile: [0, 1], item: 'peach', every: 60, buffer: 2 },
       { edge: 'e', tile: [1, 0], item: 'apple', every: 60, buffer: 2 },
@@ -13,13 +13,13 @@ export const BUILDINGS = {
   teaPatch: {
     id: 'teaPatch', name: 'Tea Patch', cost: 40, w: 2, h: 2, cat: 'Sources',
     kind: 'source', rotatable: false,
-    desc: 'Tea leaves, 1 every 6 s',
+    desc: 'Grows tea leaves, one every 6 s',
     outputs: [{ edge: 's', tile: [0, 1], item: 'teaLeaf', every: 60, buffer: 2 }],
   },
   waterPump: {
     id: 'waterPump', name: 'Water Pump', cost: 30, w: 1, h: 1, cat: 'Sources',
     kind: 'source', rotatable: true,
-    desc: 'Water, 1 every 5 s',
+    desc: 'Pumps water, one every 5 s',
     outputs: [{ edge: 'e', tile: [0, 0], item: 'water', every: 50, buffer: 2 }],
   },
   dairyCrate: {
@@ -31,34 +31,34 @@ export const BUILDINGS = {
   wheatField: {
     id: 'wheatField', name: 'Wheat Field', cost: 45, w: 2, h: 2, cat: 'Sources',
     kind: 'source', rotatable: false,
-    desc: 'Wheat, 1 bundle every 6 s',
+    desc: 'Grows wheat, one bundle every 6 s',
     outputs: [{ edge: 'e', tile: [1, 0], item: 'wheat', every: 60, buffer: 2 }],
   },
   washer: {
     id: 'washer', name: 'Washer', cost: 45, w: 1, h: 1, cat: 'Production',
     kind: 'machine', inputs: [{ family: 'anyFruit', label: null }], out: 'e',
-    desc: 'R1 / R2 · 3 s',
+    desc: 'Washes fruit into cups · 3 s',
   },
   press: {
     id: 'press', name: 'Press', cost: 55, w: 1, h: 1, cat: 'Production',
     kind: 'machine', inputs: [{ family: 'anyWashed', label: null }], out: 'e',
-    desc: 'R3 / R4 · 4 s',
+    desc: 'Presses washed fruit into puree · 4 s',
   },
   brewer: {
     id: 'brewer', name: 'Brewer', cost: 60, w: 1, h: 1, cat: 'Production',
     kind: 'machine', inputs: [{ family: 'teaLeaf', label: 'A' }, { family: 'water', label: 'B' }], out: 'e',
-    desc: 'R5 · 6 s · two sockets',
+    desc: 'Tea leaves (A) + water (B) make tea · 6 s',
   },
   mixer: {
     id: 'mixer', name: 'Mixer', cost: 75, w: 1, h: 1, cat: 'Production',
     kind: 'machine', inputs: [{ family: 'anyBase', label: 'A' }, { family: 'cream', label: 'B' }], out: 'e',
-    desc: 'R6 / R7 · 5 s · two sockets',
+    desc: 'Puree (A) + cream (B) make ice cream mix · 5 s',
   },
   freezer: {
     id: 'freezer', name: 'Freezer', cost: 110, w: 2, h: 2, cat: 'Production',
     kind: 'machine', inputs: [{ family: 'mixFamily', label: null }], out: 'e',
     outCap: 4, chilled: true,
-    desc: 'R8 · 8 s · chilled output 4',
+    desc: 'Freezes mix into tubs · 8 s · keeps 4 cold',
   },
   splitter: {
     id: 'splitter', name: 'Splitter', cost: 75, w: 1, h: 1, cat: 'Conveyors',
@@ -76,21 +76,21 @@ export const BUILDINGS = {
   flourMill: {
     id: 'flourMill', name: 'Flour Mill', cost: 65, w: 1, h: 1, cat: 'Production',
     kind: 'machine', inputs: [{ family: 'grain', label: null }], out: 'e',
-    desc: 'R9 · 4 s · wheat to flour',
+    desc: 'Mills wheat into flour · 4 s',
   },
   bakery: {
     id: 'bakery', name: 'Bakery', cost: 95, w: 1, h: 1, cat: 'Production',
     kind: 'machine', inputs: [{ family: 'flour', label: 'A' }, { family: 'anyBase', label: 'B' }], out: 'e',
-    desc: 'R10 / R11 · 7 s · bakes fruit tarts',
+    desc: 'Flour (A) + puree (B) bake fruit tarts · 7 s',
   },
   counter: {
     id: 'counter', name: 'Service Counter', cost: 50, w: 2, h: 2, cat: 'Service',
     kind: 'counter', inputs: [{ family: 'counter', label: null }], outCap: 2,
-    desc: 'Serves cups · chilled buffer 2',
+    desc: 'Serves orders · takes belts on any side',
   },
   belt: {
     id: 'belt', name: 'Belt', cost: 4, w: 1, h: 1, cat: 'Conveyors',
-    kind: 'belt', desc: 'Wood slats · 1 tile/s',
+    kind: 'belt', desc: 'Carries one item per tile, one tile a second',
   },
 };
 

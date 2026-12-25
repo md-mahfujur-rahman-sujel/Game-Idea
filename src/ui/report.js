@@ -93,7 +93,7 @@ function coldSection(data) {
   </section>`;
 }
 
-function reportHtml(data, level, actions, levelDone) {
+function reportHtml(data, level, actions, levelDone, slots) {
   const rate = data.elapsedSeconds >= 15 ? data.ordersPerMinute.toFixed(1) : '—';
   const stuckTone = data.issues.length ? 'bad' : 'good';
   const stuckSub = data.issues.length
@@ -129,7 +129,7 @@ function reportHtml(data, level, actions, levelDone) {
     </div>
     <div class="report-meta">
       <span>${icon('clock')} ${clock(data.elapsedSeconds)}</span>
-      <span>${icon('orders')} ${data.activeOrders} / 3 waiting${data.urgentOrders ? ` · ${data.urgentOrders} urgent` : ''}</span>
+      <span>${icon('orders')} ${data.activeOrders} / ${slots} waiting${data.urgentOrders ? ` · ${data.urgentOrders} urgent` : ''}</span>
       <span>${icon('grid')} ${data.belts.tiles} belt tile${data.belts.tiles === 1 ? '' : 's'}</span>
       <span>${icon('warn')} ${data.belts.blocked} blocked</span>
     </div>
@@ -161,7 +161,7 @@ export function openReport(ctrl) {
   const actions = [];
   const body = document.createElement('div');
   body.className = 'report';
-  body.innerHTML = reportHtml(data, ctrl.level, actions, ctrl.s.levelDone);
+  body.innerHTML = reportHtml(data, ctrl.level, actions, ctrl.s.levelDone, ctrl.s.boardSlots || 3);
 
   let resume = false;
   if (!ctrl.s.paused && !ctrl.s.levelDone) {

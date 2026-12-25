@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   beltAt, beltHasReceiver, buyCream, contentsOf, createLevelState, machineTiming, objectAt,
-  placeBelt, placeObject, refundFor, sanitizeState, sellBelt, sellObject,
+  placeBelt, placeObject, refundFor, rotateBelt, sanitizeState, sellBelt, sellObject,
   stallReport, upgradeCooling, upgradeSpeed,
 } from '../src/core/state.js';
 import { LEVELS, LEVEL_BY_ID } from '../src/data/levels.js';
@@ -390,4 +390,26 @@ test('contentsOf reports source lanes, input sockets and output stock', () => {
   freezer.inputs[0].buf.push({ type: 'peachMix' });
   freezer.output.push({ type: 'tub' }, { type: 'tub' });
   assert.equal(contentsOf(freezer).length, 3);
+});
+
+test('rotating a belt follows the same junction rules as placing one', () => {
+  const { level, s } = makeWorld();
+  placeBelt(s, level, 4, 5, 0);
+  placeBelt(s, level, 5, 5, 0);
+  placeBelt(s, level, 5, 3, 0);
+  // Facing south, this belt would become a second input of the belt below it.
+  assert.equal(placeBelt(s, level, 5, 4, 0).ok, true);
+
+  assert.deepEqual(rotateBelt(s, level, 5, 4), { ok: true, dir: 2 });
+  assert.equal(beltAt(s, 5, 4).dir, 2);
+  assert.equal(rotateBelt(s, level, 9, 9).ok, false);
+});
+
+test('a belt reaches the counter from every side', () => {
+  for (const [x, y, dir] of [[4, 5, 0], [7, 5, 2], [5, 4, 1], [5, 7, 3]]) {
+    const { level, s } = makeWorld();
+    placeObject(s, level, 'counter', 5, 5, 0, { free: true });
+    placeBelt(s, level, x, y, dir);
+    assert.equal(beltHasReceiver(s, beltAt(s, x, y)), true);
+  }
 });

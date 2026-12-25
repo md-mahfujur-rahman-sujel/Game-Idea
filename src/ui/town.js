@@ -3,6 +3,9 @@ import {
   ensureTown, xpToNext, storyStatus, dailyProgress, ensureDaily,
   ensureWeekly, weeklyProgress, nextExpansion, canExpand, EXPANSIONS, UNLOCK_NOTES,
 } from '../core/town.js';
+import { RECIPES, BUILDINGS } from '../data/buildings.js';
+import { ITEMS, itemName } from '../data/items.js';
+import { itemIcon } from './icons.js';
 
 function bar(have, need) {
   const pct = need > 0 ? Math.round((have / need) * 100) : 100;
@@ -76,6 +79,10 @@ function render(ctrl) {
   html += section('Optional Rush Hour', `<div class="ctx-sub">${rushStatus} Timers pause with production. Orders never expire and never cause a loss.</div>
     <div class="ctx-actions"><button class="btn btn-sm ${rushDisabled ? '' : 'btn-primary'}" data-town="rush" ${rushDisabled ? 'disabled' : ''}>${rushTicks > 0 ? 'Rush Hour in progress' : rushCooldown > 0 ? 'Market resting' : 'Start Rush Hour'}</button></div>`);
 
+  const made = RECIPES.filter(r => profile.recipes[r.id]).length;
+  html += section('Recipe book', `<div class="ctx-sub">${made} of ${RECIPES.length} recipes made. Each new recipe pays bonus xp.</div>
+    <div class="ctx-actions"><button class="btn btn-sm" data-town="book">Open the recipe book</button></div>`);
+
   const cur = EXPANSIONS[profile.expansion];
   const next = nextExpansion(profile);
   let land = `<div>${escapeHtml(cur.name)}</div>`;
@@ -98,6 +105,27 @@ function render(ctrl) {
   return html;
 }
 
+// Every recipe in the game, with the ones this player has already made filled in.
+export function openRecipeBook(rawProfile) {
+  const profile = ensureTown(rawProfile);
+  const made = RECIPES.filter(r => profile.recipes[r.id]).length;
+  const rows = RECIPES.map(r => {
+    const count = profile.recipes[r.id] || 0;
+    return `<li class="recipe ${count ? 'made' : ''}">
+      <span class="recipe-ic">${itemIcon(r.out, ITEMS)}</span>
+      <span class="recipe-main"><b>${escapeHtml(itemName(r.out))}</b>
+        <span>${escapeHtml(r.inputs.map(itemName).join(' + '))} in the ${escapeHtml(BUILDINGS[r.machine].name)}</span></span>
+      <span class="recipe-count">${count ? `Made ${count}×` : 'Not made yet'}</span>
+    </li>`;
+  }).join('');
+  return openDialog({
+    title: 'Recipe book',
+    wide: true,
+    body: `<p>${made} of ${RECIPES.length} recipes made. Making one for the first time pays bonus xp, in the campaign or in town.</p><ul class="recipe-list">${rows}</ul>`,
+    actions: [{ label: 'Close', kind: 'primary', autofocus: true }],
+  });
+}
+
 export function openTownDialog(ctrl) {
   const body = document.createElement('div');
   const paint = () => { body.innerHTML = render(ctrl); };
@@ -111,10 +139,11 @@ export function openTownDialog(ctrl) {
     else if (act === 'weekly-claim') ctrl.claimWeeklyGoal(Number(btn.dataset.index));
     else if (act === 'expand') ctrl.expandTown();
     else if (act === 'rush') ctrl.startRushHour();
+    else if (act === 'book') openRecipeBook(ctrl.doc.profile);
     paint();
   });
   return openDialog({
-    title: 'Little Batch Town',
+    title: 'Mosslight Market',
     body,
     wide: true,
     dismissible: true,

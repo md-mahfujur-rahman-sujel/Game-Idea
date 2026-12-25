@@ -4,17 +4,18 @@ import { ITEMS } from './data/items.js';
 import {
   createLevelState, validatePlacement, placeObject, placeBelt, sellObject, sellBelt,
   buyCream as buyCreamState, upgradeSpeed as upgradeSpeedState,
-  upgradeCooling as upgradeCoolingState, refundFor, objectAt, beltAt,
+  upgradeCooling as upgradeCoolingState, refundFor, objectAt, beltAt, rotateBelt,
   sanitizeState, stallReport, supplierFor, contentsOf, outputEdges,
 } from './core/state.js';
-import { step, sendErrand as sendErrandSim, removeBeltItem, discardCounterItem as discardCounterItemSim, discardMachineInputItem } from './core/sim.js';
+import { step, swapTownOrder, ensureBoardSlots, sendErrand as sendErrandSim, removeBeltItem, discardCounterItem as discardCounterItemSim, discardMachineInputItem } from './core/sim.js';
 import { primaryProgress } from './core/objectives.js';
 import { DIR_VEC, opp, edgeTiles, tileOnEdge, EDGE_DIR } from './core/iso.js';
-import { SaveStore, freshDoc, DEFAULT_SETTINGS } from './core/save.js';
+import { SaveStore, freshDoc, parseSaveFile, DEFAULT_SETTINGS } from './core/save.js';
 import {
   addXp, orderXp, ensureTown, recordOrder, boardSlots, isBuildingUnlocked, buildingUnlockLevel,
   SPEED_UPGRADE_LEVEL, EXPANSIONS, canExpand, advanceStory, ensureDaily, ensureWeekly,
   claimDaily, claimChest, claimWeeklyGoal as claimWeeklyGoalState, overnightBatch,
+  recordRecipe, canSwapSlot, markSlotSwapped, BADGE_XP,
 } from './core/town.js';
 import { openTownDialog } from './ui/town.js';
 import { AudioBus } from './core/audio.js';
@@ -58,6 +59,7 @@ class Controller {
       onSave: () => this.saveSoon(),
       onComplete: () => this.onLevelComplete(),
       onOrder: (order) => this.awardXp(order),
+      onProduce: (recipe) => this.recordProduced(recipe),
     };
   }
 
@@ -124,9 +126,14 @@ class Controller {
       try {
         this.game = new WorkshopScene3D(this);
       } catch (err) {
+        err.graphics = true;
         reject(err);
       }
-    }));
+    })).catch((err) => {
+      // Do not cache a failure, or trying again could never succeed.
+      this.scenePromise = null;
+      throw err;
+    });
     return this.scenePromise;
   }
 
@@ -143,6 +150,7 @@ class Controller {
       this.hud.destroy();
       this.hud = null;
     }
+    document.body.classList.add('classic-on');
     this.hud = new HUD(this);
     this.hud.renderBuild();
     this.hud.refresh();
@@ -170,8 +178,10 @@ class Controller {
       this.autoPaused = false;
       this.showMainMenu();
       openDialog({
-        title: 'The workshop could not open',
-        body: '<p>Your saved progress has been kept. Return to the menu and try opening the workshop again.</p>',
+        title: err.graphics ? 'Graphics could not start' : 'The workshop could not open',
+        body: err.graphics
+          ? '<p>The workshop is drawn with WebGL, and this browser or device did not provide it. Your saved progress has been kept.</p><p>Try a current version of Chrome, Edge, Firefox, or Safari, with hardware acceleration enabled.</p>'
+          : '<p>Your saved progress has been kept. Return to the menu and try opening the workshop again.</p>',
         dismissible: false,
         actions: [{ label: 'Back to menu', kind: 'primary', autofocus: true }],
       });
@@ -223,32 +233,13 @@ class Controller {
     this.showGameUi();
     document.title = `Little Batch Works — ${levelNumberLabel(level)}`;
 
-    try {
-      await this.ensureGame();
-    } catch (err) {
-      if (this.doc) {
-        this.doc.level = previousLevelSave;
-        if (this.doc.profile) {
-          if (hadTownSave) this.doc.profile.townState = previousTownSave;
-          else delete this.doc.profile.townState;
-        }
-      }
-      this.hud?.destroy();
-      this.hud = null;
-      this.s = null;
-      this.level = null;
-      this.showMainMenu();
-      openDialog({
-        title: 'Graphics could not start',
-        body: '<p>This build draws the workshop with WebGL. Your browser or device did not provide a WebGL context.</p><p>Try a current version of Chrome, Edge, Firefox, or Safari, with hardware acceleration enabled.</p>',
-        dismissible: false,
-        actions: [{ label: 'Back to menu', kind: 'primary', autofocus: true }],
-      });
-      return;
-    }
+    // startLevel restores the previous save and explains the problem if this fails.
+    await this.ensureGame();
+    // The player may have left for the menu while the 3D code was still loading.
+    if (this.s !== state) return;
 
     const scene = this.scene;
-    scene.setSettings(this.settings);
+    scene.setSettings(this.sceneSettings());
     scene.landmarkStage = level.town ? ensureTown(this.doc.profile).landmark : 0;
     scene.setLevel(level);
     scene.setState(state);
@@ -267,6 +258,7 @@ class Controller {
     };
     canvas.onblur = () => scene.setKeyboardCursor(this.keyboardCursor, false);
     scene.refreshAll();
+    scene.frameWorkshop();
     this.audio.startMusic();
     this.hud.lastTutorialKey = '';
     this.hud.renderBuild();
@@ -290,8 +282,39 @@ class Controller {
     return document.getElementById('ui');
   }
 
+  // -------------------------------------------------------------- endless tycoon
+
+  async startEmpire() {
+    if (this.empire || !this.doc) return;
+    this.saveNow();
+    this.teardownLevel();
+    this.ui().querySelectorAll('[data-layer="screen"]').forEach(el => el.remove());
+    document.title = 'Little Batch Works';
+    let app = null;
+    try {
+      const { EmpireApp } = await import('./empire/app.js');
+      app = new EmpireApp(this);
+      this.empire = app;
+      await app.start(this.doc.profile.empire);
+      this.saveNow();
+    } catch (err) {
+      console.error('Could not open the town', err);
+      app?.stop();
+      this.empire = null;
+      this.showMainMenu();
+      openDialog({
+        title: err.graphics ? 'Graphics could not start' : 'Your town could not open',
+        body: err.graphics
+          ? '<p>The town is drawn with WebGL, and this browser or device did not provide it. Your progress has been kept.</p>'
+          : '<p>Your progress has been kept. Check your connection and try again.</p>',
+        actions: [{ label: 'Back to menu', kind: 'primary', autofocus: true }],
+      });
+    }
+  }
+
   menuCtx() {
     return {
+      onEmpire: () => this.startEmpire(),
       doc: this.doc,
       onContinue: () => this.continueGame(),
       onNew: () => this.newGame(),
@@ -300,7 +323,6 @@ class Controller {
       onLevel: (id) => this.pickLevel(id),
       onSettings: () => this.openSettings(),
       onSetting: (key, value) => this.setSetting(key, value),
-      onReset: () => this.resetProgress(),
       settings: this.settings,
     };
   }
@@ -322,6 +344,11 @@ class Controller {
   }
 
   teardownLevel() {
+    if (this.empire) {
+      this.empire.stop();
+      this.empire = null;
+    }
+    document.body.classList.remove('classic-on');
     if (this.hud) {
       this.hud.destroy();
       this.hud = null;
@@ -343,7 +370,9 @@ class Controller {
   newGame() {
     const begin = async () => {
       const keptSettings = { ...this.settings };
+      const keptEmpire = this.doc.profile.empire;
       this.doc = freshDoc();
+      if (keptEmpire) this.doc.profile.empire = keptEmpire;
       this.doc.profile.settings = { ...keptSettings };
       this.settings = keptSettings;
       this.canSave = true;
@@ -355,7 +384,7 @@ class Controller {
     if (this.doc.level) {
       confirmAction({
         title: 'Start a new workshop?',
-        message: 'This clears the saved workshop, unlocked levels, and optional badges on this device. Settings are kept.',
+        message: 'This clears the saved classic workshop, unlocked levels, and optional badges on this device. Your tycoon town and settings are kept.',
         confirmLabel: 'Start fresh',
         danger: true,
       }).then(ok => { if (ok) begin(); });
@@ -366,7 +395,8 @@ class Controller {
 
   pickLevel(id) {
     const cur = this.doc.level;
-    if (cur && cur.levelId !== id && !(cur.state && cur.state.trackers && cur.state.trackers.completed)) {
+    // The town is saved separately, so leaving it never discards anything.
+    if (cur && cur.levelId !== id && cur.levelId !== 'town' && !(cur.state && cur.state.trackers && cur.state.trackers.completed)) {
       const leaving = LEVEL_BY_ID[cur.levelId];
       confirmAction({
         title: 'Leave this level?',
@@ -383,7 +413,7 @@ class Controller {
     if (!this.doc) return;
     const body = document.createElement('div');
     body.innerHTML = `
-      <p>This deletes the saved workshop, unlocked levels, completed badges, and settings on this device. It cannot be undone.</p>
+      <p>This deletes your tycoon town, the classic workshop, unlocked levels, completed badges, and settings on this device. It cannot be undone.</p>
       <p>Type <b>RESET</b> to confirm.</p>
       <label class="sr-only" for="reset-word">Type RESET to confirm</label>
       <input id="reset-word" type="text" autocomplete="off" spellcheck="false" placeholder="RESET">`;
@@ -407,6 +437,7 @@ class Controller {
             this.settings = { ...DEFAULT_SETTINGS };
             this.canSave = true;
             this.applySettings(true);
+            this.teardownLevel();
             dlg.close(true);
             this.showMainMenu();
             toast('Progress reset', 'The workshop is back to a fresh start.', 'good');
@@ -426,12 +457,18 @@ class Controller {
 
   // -------------------------------------------------------------- settings
 
-  applySettings(initial = false) {
+  // The system preference counts even when the in-game switch is off.
+  sceneSettings() {
     const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || false;
-    const reducedMotion = !!this.settings.reducedMotion || prefersReducedMotion;
-    document.body.classList.toggle('reduce-motion', reducedMotion);
+    return { ...this.settings, reducedMotion: !!this.settings.reducedMotion || prefersReducedMotion };
+  }
+
+  applySettings(initial = false) {
+    const sceneSettings = this.sceneSettings();
+    document.body.classList.toggle('reduce-motion', sceneSettings.reducedMotion);
     this.audio.applySettings(this.settings);
-    if (this.scene) this.scene.setSettings({ ...this.settings, reducedMotion });
+    if (this.scene) this.scene.setSettings(sceneSettings);
+    this.empire?.applySettings();
     if (!initial && this.hud) this.hud.refresh();
   }
 
@@ -458,6 +495,12 @@ class Controller {
     const dlg = openSettings({
       settings: this.settings,
       onSetting: (key, value) => this.setSetting(key, value),
+      // Replacing or clearing the save only makes sense with no level open.
+      data: this.s || this.empire ? null : {
+        onExport: () => this.exportSave(),
+        onImport: file => { dlg.close(true); this.importSave(file); },
+        onReset: () => { dlg.close(true); this.resetProgress(); },
+      },
     });
     if (dlg && dlg.onClose) {
       dlg.onClose(() => {
@@ -467,6 +510,37 @@ class Controller {
         }
       });
     }
+  }
+
+  exportSave() {
+    if (this.store.downloadDoc(this.doc)) toast('Save exported', 'Keep the file somewhere safe. Import it here or on another device.', 'good');
+    else toast('Export unavailable', 'This browser could not download the save file.', 'warn');
+  }
+
+  async importSave(file) {
+    if (!file) return;
+    let doc = null;
+    try { doc = parseSaveFile(await file.text()); }
+    catch { /* An unreadable file is reported the same way as an invalid one. */ }
+    if (!doc) {
+      toast('That file is not a save', 'Choose a .json file exported from Little Batch Works. Nothing was changed.', 'warn');
+      return;
+    }
+    const ok = await confirmAction({
+      title: 'Replace this save?',
+      message: '<p>The imported file replaces all progress and settings on this device. Export the current save first if you want to keep it.</p>',
+      confirmLabel: 'Import and replace',
+      danger: true,
+    });
+    if (!ok) return;
+    this.doc = doc;
+    this.settings = { ...DEFAULT_SETTINGS, ...doc.profile.settings };
+    this.canSave = true;
+    this.repairTownUnlock();
+    this.applySettings(true);
+    this.teardownLevel();
+    this.showMainMenu();
+    toast('Save imported', 'Your workshop is ready to continue.', 'good');
   }
 
   // The report pauses the line so a bottleneck cannot clear while the player
@@ -541,6 +615,40 @@ class Controller {
     this.hud?.refresh();
   }
 
+  // First-time recipes pay a small XP bonus and fill the recipe book.
+  recordProduced(recipe) {
+    const profile = this.doc?.profile;
+    if (!profile || !recipe) return;
+    const bonus = recordRecipe(profile, recipe.id);
+    if (!bonus) return;
+    toast('New recipe', `${ITEMS[recipe.out].name} joined your recipe book · +${bonus} xp`, 'good');
+    this.grantXp(bonus);
+    this.saveSoon();
+  }
+
+  swapOrder(slot) {
+    const order = this.s?.orders.active.find(o => !o.errand && o.slot === slot);
+    const profile = this.doc?.profile;
+    if (!this.level?.town || !order || !profile) return;
+    if (!canSwapSlot(profile, slot)) {
+      toast('Already swapped today', 'Each board slot has one free swap a day.', 'info');
+      return;
+    }
+    const swap = () => {
+      if (!this.s?.orders.active.includes(order) || !markSlotSwapped(profile, slot)) return;
+      swapTownOrder(this.s, order.uid);
+      this.audio.cue('customer');
+      this.hud?.refresh();
+      this.saveSoon();
+    };
+    if (!order.items.some(it => it.need < it.qty)) { swap(); return; }
+    this.confirmWithPause({
+      title: 'Swap this order?',
+      message: 'Items already delivered to it are not returned.',
+      confirmLabel: 'Swap order',
+    }).then(ok => { if (ok) swap(); });
+  }
+
   grantXp(amount) {
     const profile = this.doc?.profile;
     if (!profile) return;
@@ -572,9 +680,10 @@ class Controller {
     const profile = ensureTown(this.doc.profile);
     state.townLevel = profile.townLevel;
     state.boardSlots = boardSlots(profile.townLevel);
+    ensureBoardSlots(state);
     ensureDaily(profile);
     ensureWeekly(profile);
-    if (resume) {
+    if (resume && this.settings.overnight !== false) {
       const batch = overnightBatch(profile);
       if (batch) {
         state.coins += batch.coins;
@@ -716,10 +825,12 @@ class Controller {
   onLevelComplete() {
     const level = this.level;
     if (!level) return;
+    const earlier = this.doc.profile.completed[level.id]?.optional || [];
+    const newBadges = this.s.trackers.optionalEarned.filter(id => !earlier.includes(id)).length;
     const rec = {
       // Keep every badge ever earned on this level; a weaker replay must not erase them.
       optional: [...new Set([
-        ...(this.doc.profile.completed[level.id]?.optional || []),
+        ...earlier,
         ...this.s.trackers.optionalEarned,
       ])],
       fulfilled: this.s.counters.fulfilled,
@@ -734,6 +845,7 @@ class Controller {
     }
     this.audio.cue('unlock');
     this.autoPaused = false;
+    if (newBadges) this.grantXp(newBadges * BADGE_XP);
     this.saveNow();
     this.hud?.refresh();
     setTimeout(() => {
@@ -745,7 +857,8 @@ class Controller {
 
   handleCompleteAction(act) {
     if (!this.level) return;
-    if (act === 'next' && this.level.unlockNext) this.startLevel(this.level.unlockNext, { resume: false });
+    // The town is persistent: replaying the last mission must reopen it, never reset it.
+    if (act === 'next' && this.level.unlockNext) this.startLevel(this.level.unlockNext, { resume: this.level.unlockNext === 'town' });
     else if (act === 'replay') this.startLevel(this.level.id, { resume: false });
     else if (act === 'levels') this.showLevelSelect();
   }
@@ -836,7 +949,7 @@ class Controller {
         const edge = opp(rot);
         const kind = BUILDINGS[targetObj.type].kind;
         const socks = targetObj.inputs || [];
-        const has = socks.some((sock, i) => socketEdgeSafe(targetObj, i) === edge);
+        const has = kind === 'counter' || socks.some((sock, i) => socketEdgeSafe(targetObj, i) === edge);
         const onEdge = tileOnEdge(targetObj, x, y, edge);
         targets.push({ x, y, ok: has && onEdge });
         if (!has || !onEdge) warn = `${BUILDINGS[targetObj.type].name} has no socket on that side`;
@@ -948,6 +1061,7 @@ class Controller {
       this.autoPaused = true;
     }
     this.hud?.setBuildMode(type, this.buildRot);
+    this.hud?.closeSheet();
     this.hud?.refresh();
     this.updateGhost(this.hoverTile);
     this.audio.cue('place');
@@ -1052,10 +1166,12 @@ class Controller {
   rotateSelected() {
     if (!this.s) return;
     if (this.selection?.kind === 'belt') {
-      const b = beltAt(this.s, this.selection.x, this.selection.y);
-      if (!b) return;
-      b.dir = (b.dir + 1) % 4;
-      this.s.dirty = true;
+      const res = rotateBelt(this.s, this.level, this.selection.x, this.selection.y);
+      if (!res.ok) {
+        toast('Cannot rotate belt', res.reason, 'warn');
+        this.audio.cue('error');
+        return;
+      }
       this.scene?.refreshAll();
       this.hud?.refresh();
       this.audio.cue('place');
@@ -1093,6 +1209,7 @@ class Controller {
       this.autoPaused = true;
     }
     this.hud?.setBuildMode(o.type, o.rot);
+    this.hud?.closeSheet();
     this.hud?.refresh();
     this.updateGhost(this.hoverTile);
     this.audio.cue('place');
@@ -1239,7 +1356,9 @@ class Controller {
     }
     this.audio.cue('place');
     const left = this.level.creamCap - this.s.creamBought;
-    if (left <= 0) {
+    if (this.level.town) {
+      // Town cream has no budget worth warning about.
+    } else if (left <= 0) {
       toast('That was the last cream', 'No cream buys left this level, so no more ice cream tubs can be made. Restart the level from the pause menu if you still need tubs.', 'warn');
     } else if (left <= 2) {
       toast('Cream running low', `${left} buys left this level. Each ice cream needs one.`, 'warn');
@@ -1411,7 +1530,7 @@ class Controller {
   }
 
   recenter() {
-    this.scene?.centerOnLevel();
+    this.scene?.frameWorkshop();
   }
 
   // The painted path and the inspector text come from one trace, so they cannot
@@ -1426,6 +1545,7 @@ class Controller {
   // §6.8: every shortage explanation carries a jump-to action.
   jumpTo(target) {
     if (!this.s || !target) return;
+    this.hud?.closeSheet();
     if (target.kind === 'object') {
       const o = this.s.objects.find(x => x.id === target.id);
       if (!o) return;
@@ -1472,14 +1592,11 @@ class Controller {
     return snap;
   }
 
-  async saveNow() {
-    if (!this.doc || !this.canSave) return;
-    clearTimeout(this.saveTimer);
-    if (this.saving) {
-      this.saveQueued = true;
-      return;
-    }
+  // Copies the live state into the document. Synchronous, so a caller may tear the
+  // level down straight after saveNow() even while an earlier write is in flight.
+  captureState() {
     this.doc.profile.settings = { ...this.settings };
+    if (this.empire?.s) this.doc.profile.empire = this.empire.snapshot();
     if (this.level?.town) this.doc.profile.lastSeenAt = Date.now();
     if (this.s && this.level) {
       const state = this.serializeState();
@@ -1487,6 +1604,16 @@ class Controller {
       if (this.level.town) this.doc.profile.townState = state;
     }
     this.doc.updatedAt = Date.now();
+  }
+
+  async saveNow() {
+    if (!this.doc || !this.canSave) return;
+    clearTimeout(this.saveTimer);
+    this.captureState();
+    if (this.saving) {
+      this.saveQueued = true;
+      return;
+    }
     this.saving = true;
     this.hud?.setSaveState('Saving…', true);
     try {
@@ -1619,7 +1746,14 @@ class Controller {
     if (!this.doc) return;
     this.audio.unlock();
     this.audio.applySettings(this.settings);
-    if (this.s) this.audio.startMusic();
+    if (this.empire) this.empire.music?.start();
+    else if (this.s) this.audio.startMusic();
+  }
+
+  saveOnExit() {
+    if (!this.doc || !this.canSave) return;
+    this.captureState();
+    this.store.saveSync(this.doc);
   }
 
   installLifecycle() {
@@ -1627,12 +1761,14 @@ class Controller {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         this.saveNow();
-      } else if (this.audio && this.audio.ctx && this.audio.ctx.state === 'suspended') {
-        this.audio.ctx.resume();
+        this.saveOnExit();
+        this.audio.suspend();
+      } else {
+        this.audio.resume();
       }
     });
     const exit = () => {
-      this.saveNow();
+      this.saveOnExit();
       this.audio.stopMusic();
     };
     window.addEventListener('pagehide', exit);

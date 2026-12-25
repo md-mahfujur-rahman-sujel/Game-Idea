@@ -1,0 +1,11 @@
+{
+  "name": "Little Batch Works",
+  "short_name": "Little Batch",
+  "description": "An endless food tycoon. Start with one stand and feed every town.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fff6e7",
+  "theme_color": "#2f4a3b",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

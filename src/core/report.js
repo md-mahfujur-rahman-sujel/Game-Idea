@@ -171,7 +171,7 @@ function buildTip(data) {
     return 'Nothing has reached the counter yet. Follow a line from a source and check each socket it crosses.';
   }
   if (data.elapsedSeconds < 20) {
-    return 'The first customer arrives in about 16 seconds. Make sure a belt reaches the counter before then.';
+    return 'The first customer arrives right away. Make sure a belt reaches the counter.';
   }
   if (!data.belts.tiles) {
     return 'No belts yet. Belts move one item per second, and every machine needs one on its output side to drain.';
@@ -241,7 +241,7 @@ export function buildReport(s, level) {
       meltedOnLine,
       nextMeltSeconds: nextMeltTicks == null ? null : Math.max(1, Math.ceil(nextMeltTicks / 10)),
       tubsAtRisk: nextMeltValues.filter(fresh => fresh <= SIM.coldWarnTicks).length,
-      creamLeft: level?.creamCap > 0 ? Math.max(0, level.creamCap - (s?.creamBought || 0)) : null,
+      creamLeft: level?.creamCap > 0 && !level.town ? Math.max(0, level.creamCap - (s?.creamBought || 0)) : null,
     },
     issues,
     waiting: waitingMachines(s),

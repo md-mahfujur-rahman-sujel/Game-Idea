@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "main": "desktop/main.cjs",
-  "description": "Little Batch Works — a cozy 3D voxel conveyor-routing tycoon (web build).",
+  "description": "Little Batch Works — an endless 3D food tycoon with a classic conveyor-routing mode (web build).",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

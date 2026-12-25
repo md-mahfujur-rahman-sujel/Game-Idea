@@ -187,6 +187,18 @@ export class SaveStore {
     return true;
   }
 
+  // The page can disappear before an IndexedDB write commits. localStorage is
+  // synchronous, so this copy is safe to write while the page is closing.
+  saveSync(doc) {
+    try {
+      localStorage.setItem(LS_KEYS[KEY], JSON.stringify(doc));
+      return true;
+    } catch (err) {
+      this.lastError = String(err && err.message || err);
+      return false;
+    }
+  }
+
   async load() {
     const copies = [];
     for (const key of [KEY, BACKUP, DAILY]) copies.push(...await this._copies(key));
@@ -197,10 +209,13 @@ export class SaveStore {
         || (STORAGE_PRIORITY[b.storage] - STORAGE_PRIORITY[a.storage]));
     if (candidates.length) {
       const best = candidates[0];
+      // The exit save writes only the synchronous copy, so a newer local copy beside a
+      // healthy database is a normal start, not a recovery.
+      const databaseOk = candidates.some(copy => copy.key === KEY && copy.storage === 'idb');
       const status = best.key === KEY
-        ? best.storage === 'idb' ? 'ok' : 'mirror'
+        ? databaseOk ? 'ok' : 'mirror'
         : best.key;
-      return { status, doc: migrate(best.value), restoredFrom: best.key, storage: best.storage };
+      return { status, doc: repairDoc(migrate(best.value)), restoredFrom: best.key, storage: best.storage };
     }
     if (copies.length) {
       return {
@@ -212,12 +227,21 @@ export class SaveStore {
   }
 
   downloadDamaged(copies = []) {
-    if (!copies.length || typeof document === 'undefined' || typeof Blob === 'undefined') return false;
-    const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), damagedSaves: copies }, null, 2)], { type: 'application/json' });
+    if (!copies.length) return false;
+    return this._download(`little-batch-works-damaged-save-${Date.now()}.json`, { exportedAt: new Date().toISOString(), damagedSaves: copies });
+  }
+
+  downloadDoc(doc) {
+    return this._download(`little-batch-works-save-${new Date().toISOString().slice(0, 10)}.json`, doc);
+  }
+
+  _download(name, value) {
+    if (typeof document === 'undefined' || typeof Blob === 'undefined') return false;
+    const blob = new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `little-batch-works-damaged-save-${Date.now()}.json`;
+    link.download = name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     return true;
@@ -253,6 +277,38 @@ export function validateDoc(doc) {
     if (!doc.level.state || typeof doc.level.state !== 'object') return false;
   }
   return true;
+}
+
+// Reads an exported save file. Returns null when the text is not a usable save.
+export function parseSaveFile(text) {
+  let doc;
+  try { doc = JSON.parse(text); }
+  catch { return null; }
+  if (!validateDoc(doc)) return null;
+  return repairDoc(migrate(doc));
+}
+
+// Fills in the optional profile parts the game reads without checking, so one
+// missing or mistyped field never turns a readable save into a crash.
+export function repairDoc(doc) {
+  const profile = doc.profile;
+  const completed = profile.completed;
+  profile.completed = completed && typeof completed === 'object' && !Array.isArray(completed) ? completed : {};
+  for (const [id, record] of Object.entries(profile.completed)) {
+    if (!record || typeof record !== 'object') { delete profile.completed[id]; continue; }
+    record.optional = Array.isArray(record.optional) ? record.optional.filter(x => typeof x === 'string') : [];
+  }
+  const raw = profile.settings && typeof profile.settings === 'object' ? profile.settings : {};
+  const settings = {};
+  for (const [key, fallback] of Object.entries(DEFAULT_SETTINGS)) {
+    const value = raw[key];
+    if (typeof fallback === 'number') settings[key] = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
+    else settings[key] = typeof value === 'boolean' ? value : fallback;
+  }
+  profile.settings = settings;
+  if (!profile.unlocked.includes('tutorial')) profile.unlocked.unshift('tutorial');
+  if (!Number.isFinite(doc.updatedAt)) doc.updatedAt = 0;
+  return doc;
 }
 
 // One entry per version bump: MIGRATIONS[n] upgrades a version-n document to n + 1.
@@ -369,6 +425,7 @@ export const DEFAULT_SETTINGS = {
   gridOverlay: false,
   statusOverlay: true,
   hints: true,
+  overnight: true,
 };
 
 export function freshDoc() {
@@ -381,6 +438,7 @@ export function freshDoc() {
       settings: { ...DEFAULT_SETTINGS },
       townState: null,
       weekly: null,
+      recipes: {},
       createdAt: Date.now(),
     },
     level: null,

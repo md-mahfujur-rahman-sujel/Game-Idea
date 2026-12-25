@@ -45,6 +45,7 @@ export class WorkshopScene3D {
     this.ctrl = ctrl;
     this.level = null;
     this.s = null;
+    this.statusMarks = [];
     this.settings = { gridOverlay: false, statusOverlay: true, reducedMotion: false };
     this.selection = null;
     this.build = null;
@@ -918,7 +919,7 @@ export class WorkshopScene3D {
       const child = group.children[group.children.length - 1];
       group.remove(child);
       if (child.children && child.children.length) this.clearGroup(child);
-      if (child.geometry && !SHARED_GEO.has(child.geometry)) child.geometry.dispose();
+      if (child.geometry && !child.isSprite && !SHARED_GEO.has(child.geometry)) child.geometry.dispose();
     }
   }
 
@@ -1192,7 +1193,58 @@ export class WorkshopScene3D {
       this.cube(g, p.x, 0.66, p.z, 0.24, 0.24, 0.24, COLORS.brass);
       }
     }
+    if (def.kind === 'machine' || def.kind === 'counter') this.addStatusMark(g, o, cx, cz);
     this.objectRoot.add(g);
+  }
+
+  // A sign above anything that needs the player: '!' when blocked, '…' when it has
+  // been waiting a while. Shape carries the meaning, colour only supports it.
+  addStatusMark(g, o, cx, cz) {
+    const mark = new THREE.Sprite(this.statusMaterial('blocked'));
+    mark.position.set(cx, o.type === 'counter' ? 3.1 : 2.45, cz);
+    mark.scale.setScalar(0.85);
+    mark.renderOrder = 10;
+    mark.visible = false;
+    g.add(mark);
+    this.statusMarks.push({ mark, object: o });
+  }
+
+  statusMaterial(kind) {
+    this.statusMaterials ||= {};
+    if (this.statusMaterials[kind]) return this.statusMaterials[kind];
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const c = canvas.getContext('2d');
+    c.lineWidth = 5;
+    c.strokeStyle = '#fffbf3';
+    c.fillStyle = kind === 'blocked' ? '#a8323a' : '#7b6a1c';
+    c.beginPath();
+    if (kind === 'blocked') { c.moveTo(32, 5); c.lineTo(60, 57); c.lineTo(4, 57); c.closePath(); }
+    else c.arc(32, 32, 27, 0, Math.PI * 2);
+    c.lineJoin = 'round';
+    c.fill();
+    c.stroke();
+    c.fillStyle = '#fffbf3';
+    if (kind === 'blocked') {
+      c.fillRect(29, 23, 6, 17);
+      c.fillRect(29, 44, 6, 6);
+    } else {
+      for (const x of [19, 32, 45]) { c.beginPath(); c.arc(x, 32, 4, 0, Math.PI * 2); c.fill(); }
+    }
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    this.statusMaterials[kind] = new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true });
+    return this.statusMaterials[kind];
+  }
+
+  updateStatusMarks() {
+    for (const { mark, object } of this.statusMarks) {
+      const kind = object.type === 'counter'
+        ? object.note ? 'blocked' : null
+        : object.state === 'blocked' ? 'blocked' : object.idleStreak > 50 ? 'waiting' : null;
+      mark.visible = !!kind && !!this.settings.statusOverlay;
+      if (kind) mark.material = this.statusMaterial(kind);
+    }
   }
 
   portPosition(o, dir) {
@@ -1397,11 +1449,11 @@ export class WorkshopScene3D {
 
   // Chibi cast (PRD 9): big round head, tiny body, glossy eyes, blush. Every species is an
   // original design: Mo the mole, Sprig the squirrel, Pip the rabbit, and round-eared neighbours.
-  addWorker(x, z, bodyColor, headColor, role = 'worker', stationId = null) {
+  addWorker(x, z, bodyColor, headColor, role = 'worker', stationId = null, phase = Math.random() * Math.PI * 2) {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     g.userData.baseY = 0;
-    g.userData.phase = Math.random() * Math.PI * 2;
+    g.userData.phase = phase;
     g.userData.role = role;
     g.userData.stationId = stationId;
     g.userData.station = stationId == null ? null : this.s?.objects.find(object => object.id === stationId) || null;
@@ -1509,15 +1561,23 @@ export class WorkshopScene3D {
     for (const customer of this.customerMeshes) customer.userData.celebrateUntil = until;
   }
 
+  customerKeyFor() {
+    return (this.s?.orders.active || []).filter(order => !order.errand).slice(0, 5).map(order => order.uid).join('|');
+  }
+
   rebuildCustomers() {
     this.clearGroup(this.customerRoot);
     this.customerMeshes = [];
+    this.customerKey = this.customerKeyFor();
     if (!this.s) return;
     const counter = this.s.objects.find(o => o.type === 'counter');
     if (counter) {
       const customers = this.s.orders.active.filter(order => !order.errand).slice(0, 5);
       customers.forEach((order, i) => {
-        const customer = this.addWorker(counter.x + 0.15 + i * 0.4, counter.y + counter.h + 1.05, [0xb06a6c, 0xa18f93, 0x8a5f4c][i % 3], [0xe8c9ae, 0xc3a183, 0xe6d6c2][i % 3], 'customer');
+        // Derived from the order, so a customer keeps the same look for the whole visit.
+        const phase = [...order.uid].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % 628 / 100;
+        const tint = Math.floor(phase * 7) % 3;
+        const customer = this.addWorker(counter.x + 0.15 + i * 0.4, counter.y + counter.h + 1.05, [0xb06a6c, 0xa18f93, 0x8a5f4c][tint], [0xe8c9ae, 0xc3a183, 0xe6d6c2][tint], 'customer', null, phase);
         customer.scale.setScalar(0.82);
         customer.userData.order = order;
       });
@@ -1534,6 +1594,7 @@ export class WorkshopScene3D {
     this.beltMeshes.clear();
     this.beltBatches = null;
     this.machineMeshes.clear();
+    this.statusMarks = [];
     this.clearItemMeshes();
     for (const object of this.s.objects) this.addBuildingModel(object);
     for (const belt of Object.values(this.s.belts)) this.addBelt(belt);
@@ -1575,7 +1636,8 @@ export class WorkshopScene3D {
   }
 
   refreshCustomers() {
-    this.rebuildCustomers();
+    const key = this.customerKeyFor();
+    if (key !== this.customerKey) this.rebuildCustomers();
   }
 
   // ---- Cosmetic effects (PRD §6.11). Pooled particles, render-only: they read the
@@ -1957,6 +2019,23 @@ export class WorkshopScene3D {
     this.reportOrbit();
   }
 
+  // On a phone the whole island leaves tiles a few pixels wide, too small to tap. Open
+  // on the working part of the map instead; zooming out still shows everything.
+  frameWorkshop() {
+    this.centerOnLevel();
+    if (!this.level || !window.matchMedia('(max-height: 520px), (max-width: 800px)').matches) return;
+    const tiles = (this.level.tutorialSteps || []).flatMap(step => step.tiles || []);
+    const objects = this.s?.objects || [];
+    const xs = [...objects.flatMap(o => [o.x, o.x + o.w]), ...tiles.map(t => t[0])];
+    const zs = [...objects.flatMap(o => [o.y, o.y + o.h]), ...tiles.map(t => t[1])];
+    if (!xs.length) return;
+    const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
+    const [z0, z1] = [Math.min(...zs), Math.max(...zs)];
+    this.focusTile((x0 + x1) / 2, (z0 + z1) / 2);
+    const distance = THREE.MathUtils.clamp(Math.max(x1 - x0, (z1 - z0) * 1.5, 8) * 2.2, this.minDistance, this.maxDistance);
+    this.zoomBy(this.camera.position.distanceTo(this.cameraTarget) / distance);
+  }
+
   groundPoint(clientX, clientY) {
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
@@ -2321,6 +2400,7 @@ export class WorkshopScene3D {
     if (this.s) {
       this.animateBelts();
       this.animateMachines(delta);
+      this.updateStatusMarks();
       this.syncItems();
       this.updateFx(delta);
       if (!this.settings.reducedMotion) {
@@ -2332,13 +2412,13 @@ export class WorkshopScene3D {
           worker.position.y = 0;
           worker.rotation.set(0, 0, 0);
           worker.userData.hands.forEach(hand => hand.rotation.z = 0);
-          worker.userData.apron.material.color.setHex(0xfff4de);
+          worker.userData.apron.material = this.mat(0xfff4de);
         });
         this.customerMeshes.forEach(customer => {
           customer.position.y = 0;
           customer.rotation.set(0, 0, 0);
           customer.userData.hands.forEach(hand => hand.rotation.z = 0);
-          customer.userData.apron.material.color.setHex(0xfff4de);
+          customer.userData.apron.material = this.mat(0xfff4de);
         });
         this.workersAtRest = true;
       }
@@ -2392,7 +2472,7 @@ export class WorkshopScene3D {
       const blocked = station?.state === 'blocked';
       const celebrating = t < (w.userData.celebrateUntil || 0);
       const activity = celebrating ? 1 : blocked ? 2 : working ? 0.7 : 0.15;
-      w.userData.apron.material.color.setHex(blocked ? 0xd7a2a0 : working ? 0xccebe7 : 0xfff4de);
+      w.userData.apron.material = this.mat(blocked ? 0xd7a2a0 : working ? 0xccebe7 : 0xfff4de);
       if (celebrating) {
         const hop = Math.max(0, Math.sin((1.1 - (w.userData.celebrateUntil - t)) * Math.PI * 2.2));
         w.position.y = hop * 0.24;
@@ -2425,7 +2505,7 @@ export class WorkshopScene3D {
       const order = customer.userData.order;
       const urgent = order && order.patienceMax < 9999 && order.remaining < order.patienceMax * 10 * 0.25;
       const celebrating = t < (customer.userData.celebrateUntil || 0);
-      customer.userData.apron.material.color.setHex(urgent ? 0xd7a2a0 : 0xfff4de);
+      customer.userData.apron.material = this.mat(urgent ? 0xd7a2a0 : 0xfff4de);
       if (celebrating) {
         const hop = Math.max(0, Math.sin((1.1 - (customer.userData.celebrateUntil - t)) * Math.PI * 2.2));
         customer.position.y = hop * 0.24;
@@ -2452,6 +2532,7 @@ export class WorkshopScene3D {
     if (this.ghostMaterial) this.ghostMaterial.dispose();
     if (this.selectionMaterial) this.selectionMaterial.dispose();
     if (this.gridMaterial) this.gridMaterial.dispose();
+    for (const material of Object.values(this.statusMaterials || {})) { material.map.dispose(); material.dispose(); }
     this.renderer.dispose();
     this.renderer.domElement.remove();
     this.materials.forEach(material => material.dispose());

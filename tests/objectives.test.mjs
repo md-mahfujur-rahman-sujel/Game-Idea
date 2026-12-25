@@ -91,3 +91,9 @@ test('primary progress clamps to the target and labels item types', () => {
   }, { ...s, counters: { ...s.counters, baseOrders: 1 } });
   assert.equal(withBase.extra, 'puree 1/2');
 });
+
+test('progress labels never expose internal item ids', () => {
+  const { s } = makeWorld();
+  const { extra } = primaryProgress({ objective: { count: 6, byType: { washedApple: 3, fruitTart: 3 } } }, s);
+  assert.equal(extra, 'apple cup 0/3 · fruit tart 0/3');
+});

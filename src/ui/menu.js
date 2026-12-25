@@ -1,9 +1,10 @@
 import { ICONS, brandMark, buildingIcon } from './icons.js';
 import { icon, openDialog, escapeHtml, timeAgo } from './dom.js';
 import { LEVELS, LEVEL_BY_ID } from '../data/levels.js';
+import { fmt, money } from '../empire/format.js';
 
 const HERO_ART = `
-<svg viewBox="0 0 520 320" role="img" aria-label="A small sunny workshop with wooden crates, a peach tree, and a mint freezer chest">
+<svg viewBox="0 0 520 320" preserveAspectRatio="xMidYMid slice" role="img" aria-label="A small sunny workshop with wooden crates, a peach tree, and a mint freezer chest">
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#eaf0f7"/><stop offset="1" stop-color="#d9e4f0"/>
@@ -88,61 +89,52 @@ export function renderMainMenu(root, ctx) {
   const profile = doc.profile || {};
   const hasSave = !!doc.level;
   const level = hasSave ? LEVEL_BY_ID[doc.level.levelId] : null;
-  const townUnlocked = (profile.unlocked || []).includes('town');
-  const townLevel = Math.max(1, Math.floor(Number(profile.townLevel) || 1));
-  const chapterCount = Math.max(0, Math.floor(Number(profile.story?.chapter) || 0));
-  const ordersServed = Math.max(0, Math.floor(Number(profile.stats?.fulfilled) || 0));
-  const finishedLevels = Object.keys(profile.completed || {}).filter(id => LEVEL_BY_ID[id] && id !== 'town').length;
+  const finishedLevels = Object.keys(profile.completed || {}).filter(id => LEVEL_BY_ID[id] && id !== 'town' && id !== 'tutorial').length;
+  const empire = profile.empire && profile.empire.town ? profile.empire : null;
+  const townNo = (empire?.branches?.length || 0) + 1;
   const screen = shell(`
     ${masthead(doc)}
     <section class="home-hero">
       <div class="home-welcome">
-        <div class="eyebrow"><span class="eyebrow-dot"></span> A COZY FACTORY SAGA</div>
-        <h1>A small workshop.<br><em>A town full of stories.</em></h1>
-        <p>Grow a food business one clever belt at a time. Learn the craft in the story campaign, then keep building Mosslight Market for as long as you like.</p>
+        <div class="eyebrow"><span class="eyebrow-dot"></span> AN ENDLESS FOOD TYCOON</div>
+        <h1>Start with one stand.<br><em>Feed every town.</em></h1>
+        <p>Grow it, make it, sell it. Fix the slowest step, hire a crew, outcook your rivals, then take the business to the next town. There is always a next town.</p>
         <div class="home-actions">
-          ${hasSave
-            ? `<button class="btn btn-primary home-continue" data-act="continue"><span>${icon('play')}</span><span><b>Continue playing</b><small>${escapeHtml(level ? level.town ? 'Your ongoing town saga' : `${levelNumberLabel(level)} · ${level.name}` : 'Your saved workshop')}</small></span><span class="action-arrow">${icon('arrow')}</span></button>`
-            : `<button class="btn btn-primary home-continue" data-act="new"><span>${icon('play')}</span><span><b>Begin your story</b><small>Start with a guided first workshop</small></span><span class="action-arrow">${icon('arrow')}</span></button>`}
-          <button class="btn btn-quiet" data-act="levels">Explore the story</button>
+          <button class="btn btn-primary home-continue" data-act="empire"><span>${icon('play')}</span><span><b>${empire ? 'Continue' : 'Start your business'}</b><small>${empire ? `Town ${townNo} · ${escapeHtml(empire.town.name)}` : 'One fruit stand, no cash, big plans'}</small></span><span class="action-arrow">${icon('arrow')}</span></button>
+          <button class="btn btn-quiet" data-act="levels">Classic puzzles</button>
         </div>
-        <div class="home-save-note"><span class="save-pip"></span>${hasSave
-          ? `Saved ${doc.updatedAt ? timeAgo(doc.updatedAt) : 'on this device'} · Your progress stays on this device.`
-          : 'No account needed · Your progress saves on this device.'}</div>
+        <div class="home-save-note"><span class="save-pip"></span>No account, ads or purchases. Progress stays on this device.</div>
       </div>
-      <aside class="saga-feature ${townUnlocked ? 'is-open' : 'is-locked'}">
-        <div class="saga-art">${HERO_ART}<div class="saga-art-shade"></div><span class="saga-art-label">MOSSLIGHT MARKET <i>✦</i></span></div>
+      <aside class="saga-feature is-open">
+        <div class="saga-art">${HERO_ART}<div class="saga-art-shade"></div><span class="saga-art-label">${escapeHtml((empire?.town.name || 'Mosslight').toUpperCase())}</span></div>
         <div class="saga-feature-copy">
-          <div class="feature-kicker">${townUnlocked ? 'YOUR ONGOING SAGA' : 'YOUR NEXT DESTINATION'}</div>
-          <h2>Mosslight Market</h2>
-          <p>${townUnlocked ? 'A persistent town, new neighbors, and a story that keeps unfolding as your workshop grows.' : 'Complete “A Fresh Batch” to carry your craft into a persistent town with neighbors, expansions, and new story goals.'}</p>
-          <button class="saga-link" data-act="${townUnlocked ? 'town' : 'levels'}">${townUnlocked ? 'Return to your town' : 'See the story path'} <span aria-hidden="true">↗</span></button>
+          <h2>${empire ? escapeHtml(empire.town.name) : 'Your first town'}</h2>
+          <p>${empire ? 'Your kitchens keep earning while you are away, up to the limit of your larder.' : 'Mosslight is a friendly place to learn the trade. Every town after it plays by different rules.'}</p>
         </div>
         <div class="saga-metrics">
-          <div><b>${townUnlocked ? `LV ${townLevel}` : `${finishedLevels}/6`}</b><span>${townUnlocked ? 'TOWN LEVEL' : 'STORY MAPS'}</span></div>
-          <div><b>${chapterCount}</b><span>CHAPTERS CLEARED</span></div>
-          <div><b>${ordersServed}</b><span>ORDERS SERVED</span></div>
+          <div><b>${townNo}</b><span>CURRENT TOWN</span></div>
+          <div><b>${fmt(Number(empire?.starsTotal) || 0)}</b><span>STARS EARNED</span></div>
+          <div><b>${money(Number(empire?.totalEarned) || 0)}</b><span>ALL-TIME INCOME</span></div>
         </div>
       </aside>
     </section>
     <section class="home-tools" aria-label="More options">
-      <button class="home-tool" data-act="levels"><span class="tool-icon">${icon('build')}</span><span><b>Story campaign</b><small>Six handcrafted chapters</small></span><span class="tool-arrow">↗</span></button>
-      <button class="home-tool" data-act="settings"><span class="tool-icon">${icon('settings')}</span><span><b>Settings</b><small>Audio, comfort and controls</small></span><span class="tool-arrow">↗</span></button>
-      <button class="home-tool" data-act="how"><span class="tool-icon">${icon('hand')}</span><span><b>How to play</b><small>Routing, machines and orders</small></span><span class="tool-arrow">↗</span></button>
+      ${hasSave ? `<button class="home-tool" data-act="continue"><span class="tool-icon">${icon('play')}</span><span><b>Resume classic level</b><small>${escapeHtml(level?.name || 'Your workshop')}</small></span><span class="tool-arrow">↗</span></button>` : ''}
+      <button class="home-tool" data-act="levels"><span class="tool-icon">${icon('build')}</span><span><b>Classic puzzles</b><small>${finishedLevels} of 6 belt-routing maps done</small></span><span class="tool-arrow">↗</span></button>
+      <button class="home-tool" data-act="settings"><span class="tool-icon">${icon('settings')}</span><span><b>Settings</b><small>Sound, comfort and save file</small></span><span class="tool-arrow">↗</span></button>
+      <button class="home-tool" data-act="how"><span class="tool-icon">${icon('hand')}</span><span><b>How to play</b><small>Your town in one minute</small></span><span class="tool-arrow">↗</span></button>
       <button class="home-tool" data-act="credits"><span class="tool-icon">${icon('sparkle')}</span><span><b>About</b><small>Meet the workshop</small></span><span class="tool-arrow">↗</span></button>
     </section>
   `);
   screen.addEventListener('click', (e) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (!act) return;
-    if (act === 'continue') ctx.onContinue();
-    else if (act === 'new') ctx.onNew();
+    if (act === 'empire') ctx.onEmpire();
+    else if (act === 'continue') ctx.onContinue();
     else if (act === 'levels') ctx.onLevels();
-    else if (act === 'town') ctx.onLevel('town');
     else if (act === 'settings') ctx.onSettings();
-    else if (act === 'how') openHowTo();
+    else if (act === 'how') openTycoonHelp();
     else if (act === 'credits') openCredits();
-    else if (act === 'reset' && ctx.onReset) ctx.onReset();
   });
   root.appendChild(screen);
 }
@@ -204,6 +196,26 @@ export function renderLevelSelect(root, ctx) {
   root.appendChild(screen);
 }
 
+function openTycoonHelp() {
+  openDialog({
+    title: 'How to play',
+    wide: true,
+    body: `
+      <p><b>Grow, make, sell.</b> Every product line has three steps, and the slowest one limits your income. A red arrow marks it. Upgrade that step first.</p>
+      <p><b>Every food is different.</b> Fruit wants a fast farm, frozen food a fast shop. Drinks like taps, baking fills trays, sweets love upgrades, and savoury pots like to be left alone. Tap a line’s rule to read it.</p>
+      <p><b>Milestones.</b> A step doubles its speed at levels 10, 25, 50, 75, 100 and every 50 after that.</p>
+      <p><b>Fashion.</b> One kind of food is always in, and one is out. You can see what comes next, so move your crew ahead of it.</p>
+      <p><b>Crew.</b> Golden spoons hire and train them. Each has a favourite food and a skill you trigger yourself.</p>
+      <p><b>Lots.</b> Every building helps the two lines beside it. Changing your mind refunds everything.</p>
+      <p><b>Cook-offs.</b> Tap a dish to start cooking, then tap the pan to serve it. Serve at the golden moment for more points, keep a streak, and don’t let it burn. Keys 1–4 cook, Q W E serve.</p>
+      <p><b>Events and contracts.</b> Dry spells, parades, rival stalls and big orders pay spoons. Losing costs nothing.</p>
+      <p><b>New towns.</b> Reach the town goal to move on. You keep crew, stars and perks, and each town has its own taste, menu and rules.</p>
+      <p><b>Time away.</b> Your town keeps earning at a reduced rate for up to 8 hours, longer with perks.</p>
+      <p>Drag to look along the street, scroll or pinch to move and zoom, tap a building to help by hand, and hold an upgrade to keep buying.</p>`,
+    actions: [{ label: 'Got it', kind: 'primary', autofocus: true }],
+  });
+}
+
 export function openHowTo(opts = {}) {
   const actions = [];
   if (opts.onReplay) {
@@ -222,6 +234,7 @@ export function openHowTo(opts = {}) {
         <dt>No skipping</dt><dd style="text-align:left;font-weight:600">Machines never hand items to each other directly. Put at least one belt between ports.</dd>
         <dt>Blockages</dt><dd style="text-align:left;font-weight:600">Select a machine or belt to read the exact reason and see the belt path it affects, highlighted on the map. Any belt item can be removed if it is stuck.</dd>
         <dt>Cold chain</dt><dd style="text-align:left;font-weight:600">Tubs are chilled only inside the Freezer and the counter. On a belt they hold 45 seconds, even while blocked; the ring above each tub shows its remaining chill. Melted Mix can be refrozen twice; each cycle leaves less time to deliver it.</dd>
+        <dt>Counter</dt><dd style="text-align:left;font-weight:600">The Service Counter takes belts on all four sides, so every product can have its own line.</dd>
         <dt>Report</dt><dd style="text-align:left;font-weight:600">Press <b>I</b> or use the chart button for a paused workshop report. It lists the live bottlenecks, cold-chain numbers, and a <b>Go</b> button to each problem.</dd>
         <dt>Pause</dt><dd style="text-align:left;font-weight:600">Space or the pause button stops production and patience. Build mode pauses by default.</dd>
         <dt>Touch</dt><dd style="text-align:left;font-weight:600">Tap to select or place; move one finger more than 5 px to orbit, then release for a gentle coast. Twist two fingers to rotate, slide them vertically to tilt, pinch to zoom, and slide horizontally to pan. Drag the compass heading slider for a precise bearing; tap its compass to face north.</dd>
@@ -267,14 +280,39 @@ export function openSettings(ctx) {
         <label class="switch"><input type="checkbox" data-set="reducedMotion" ${s.reducedMotion ? 'checked' : ''} aria-label="Reduced motion"><span class="track"></span></label>
       </div>
       <div class="set-row">
-        <div class="set-t"><div class="st">Grid overlay</div><div class="ss">Always show tile edges on the map.</div></div>
+        <div class="set-t"><div class="st">Grid overlay</div><div class="ss">Always show tile edges on classic maps.</div></div>
         <label class="switch"><input type="checkbox" data-set="gridOverlay" ${s.gridOverlay ? 'checked' : ''} aria-label="Grid overlay"><span class="track"></span></label>
       </div>
       <div class="set-row">
-        <div class="set-t"><div class="st">Tutorial hints</div><div class="ss">Show the guided step strip during a level.</div></div>
+        <div class="set-t"><div class="st">Tutorial hints</div><div class="ss">Show the guided step strip in classic levels.</div></div>
         <label class="switch"><input type="checkbox" data-set="hints" ${s.hints ? 'checked' : ''} aria-label="Tutorial hints"><span class="track"></span></label>
       </div>
+      <div class="set-row">
+        <div class="set-t"><div class="st">Status markers</div><div class="ss">Show what is slowest, blocked or waiting.</div></div>
+        <label class="switch"><input type="checkbox" data-set="statusOverlay" ${s.statusOverlay ? 'checked' : ''} aria-label="Status markers"><span class="track"></span></label>
+      </div>
+      <div class="set-row">
+        <div class="set-t"><div class="st">Earnings while away</div><div class="ss">Your town keeps earning at a reduced rate when you leave.</div></div>
+        <label class="switch"><input type="checkbox" data-set="overnight" ${s.overnight ? 'checked' : ''} aria-label="Earnings while away"><span class="track"></span></label>
+      </div>
+      ${ctx.data ? `<div class="set-row set-data">
+        <div class="set-t"><div class="st">Save file</div><div class="ss">Progress lives only on this device. Export a copy to back it up or move it.</div></div>
+        <div class="set-buttons">
+          <button class="btn btn-sm" data-save="export">Export</button>
+          <button class="btn btn-sm" data-save="import">Import</button>
+          <button class="btn btn-sm btn-danger" data-save="reset">Reset progress</button>
+          <input type="file" accept="application/json,.json" data-save-file hidden aria-label="Save file to import">
+        </div>
+      </div>` : ''}
     </div>`;
+  const picker = body.querySelector('[data-save-file]');
+  body.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-save]')?.dataset.save;
+    if (act === 'export') ctx.data.onExport();
+    else if (act === 'import') picker.click();
+    else if (act === 'reset') ctx.data.onReset();
+  });
+  picker?.addEventListener('change', () => ctx.data.onImport(picker.files[0]));
   body.addEventListener('input', (e) => {
     const key = e.target.dataset.set;
     if (!key) return;
@@ -313,9 +351,9 @@ export function showComplete(root, { level, coins, reputation, seconds, optional
     <p>${coins} coins in the till · ${reputation} reputation · ${mins}:${String(secs).padStart(2, '0')} on the clock.</p>
     <div class="badge-row">${badges || '<span class="badge">No bonus objectives on this map</span>'}</div>
     <div class="cb-actions">
-      ${hasNext ? '<button class="btn btn-primary" data-cb="next">Next level</button>' : ''}
+      ${hasNext ? `<button class="btn btn-primary" data-cb="next">${level.unlockNext === 'town' ? 'Open your town' : 'Next level'}</button>` : ''}
       <button class="btn" data-cb="replay">Replay</button>
-      <button class="btn btn-quiet" data-cb="levels">Workshop trail</button>
+      <button class="btn btn-quiet" data-cb="levels">Story campaign</button>
     </div>`;
   el.addEventListener('click', (e) => {
     const act = e.target.closest('[data-cb]')?.dataset.cb;
